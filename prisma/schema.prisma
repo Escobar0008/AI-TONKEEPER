@@ -3,8 +3,10 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider          = "postgresql"
+  url               = env("DATABASE_URL")
+  directUrl         = env("DIRECT_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 }
 
 model User {
@@ -27,19 +29,21 @@ model User {
   emailChangeCode         String?
   emailChangePendingEmail String?
   emailChangeSent         DateTime?
-  aiTrades                AITrade[]
-  aiTradeDecisions        AITradeDecision[]
-  aiTradeSettings         AITradeSettings?
-  balances                Balance[]
-  kycApplication          KYCApplication?
-  notifications           Notification[]
-  securityDevices         SecurityDevice[]
-  securityLogs            SecurityLog[]
-  swapRequests            SwapRequest[]
-  transactions            Transaction[]
-  settings                UserSettings?
-  wallet                  Wallet?
-  withdrawals             WithdrawalRequest[]
+
+  aiTrades          AITrade[]
+  aiTradeDecisions  AITradeDecision[]
+  aiTradeSettings   AITradeSettings?
+  balances          Balance[]
+  demoBtcBalance    DemoBtcBalance?
+  kycApplication    KYCApplication?
+  notifications     Notification[]
+  securityDevices   SecurityDevice[]
+  securityLogs      SecurityLog[]
+  swapRequests      SwapRequest[]
+  transactions      Transaction[]
+  settings          UserSettings?
+  wallet            Wallet?
+  withdrawals       WithdrawalRequest[]
 }
 
 model UserSettings {
@@ -116,6 +120,16 @@ model Balance {
   @@unique([userId, coin])
 }
 
+model DemoBtcBalance {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  balance   Decimal  @default(0) @db.Decimal(20, 8)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
 model Transaction {
   id          String            @id @default(cuid())
   userId      String
@@ -131,6 +145,7 @@ model Transaction {
   updatedAt   DateTime          @updatedAt
   user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, txHash])
   @@index([userId])
   @@index([status])
   @@index([createdAt])
@@ -166,7 +181,8 @@ model SwapRequest {
   status     SwapStatus @default(PENDING)
   createdAt  DateTime   @default(now())
   updatedAt  DateTime   @updatedAt
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([status])
@@ -214,47 +230,47 @@ model SecurityLog {
 }
 
 model AITradeSettings {
-  id                     String            @id @default(cuid())
-  userId                 String            @unique
-  strategy               AITradeStrategy   @default(BALANCED)
-  riskLevel              AIRiskLevel       @default(MEDIUM)
-  minimumConfidence      Float             @default(70)
-  maximumTradeAllocation Float             @default(10)
-  stopLossProtection     Boolean           @default(true)
-  dailyLossProtection    Boolean           @default(true)
-  emergencyStop          Boolean           @default(true)
-  enabled                Boolean           @default(false)
-  createdAt              DateTime          @default(now())
-  updatedAt              DateTime          @updatedAt
-  orderCount             Int               @default(0)
+  id                     String          @id @default(cuid())
+  userId                 String          @unique
+  strategy               AITradeStrategy @default(BALANCED)
+  riskLevel              AIRiskLevel     @default(MEDIUM)
+  minimumConfidence      Float           @default(70)
+  maximumTradeAllocation Float           @default(10)
+  stopLossProtection     Boolean         @default(true)
+  dailyLossProtection    Boolean         @default(true)
+  emergencyStop          Boolean         @default(true)
+  enabled                Boolean         @default(false)
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+  orderCount             Int             @default(0)
   trades                 AITrade[]
   decisions              AITradeDecision[]
-  user                   User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
 
 model AITrade {
-  id           String           @id @default(cuid())
+  id           String        @id @default(cuid())
   userId       String
   settingsId   String?
   coin         Coin
   pair         String
   side         AITradeSide
-  status       AITradeStatus    @default(PENDING)
+  status       AITradeStatus @default(PENDING)
   amount       Float
-  entryPrice   Float            @default(0)
-  currentPrice Float            @default(0)
+  entryPrice   Float         @default(0)
+  currentPrice Float         @default(0)
   exitPrice    Float?
-  profit       Float            @default(0)
-  fee          Float            @default(0)
-  confidence   Float            @default(0)
+  profit       Float         @default(0)
+  fee          Float         @default(0)
+  confidence   Float         @default(0)
   openedAt     DateTime?
   closedAt     DateTime?
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
   settings     AITradeSettings? @relation(fields: [settingsId], references: [id])
-  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([settingsId])
@@ -264,7 +280,7 @@ model AITrade {
 }
 
 model AITradeDecision {
-  id         String           @id @default(cuid())
+  id         String         @id @default(cuid())
   userId     String
   settingsId String?
   coin       Coin
@@ -273,10 +289,10 @@ model AITradeDecision {
   confidence Float
   price      Float
   reason     String?
-  executed   Boolean          @default(false)
-  createdAt  DateTime         @default(now())
+  executed   Boolean        @default(false)
+  createdAt  DateTime       @default(now())
   settings   AITradeSettings? @relation(fields: [settingsId], references: [id])
-  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([settingsId])

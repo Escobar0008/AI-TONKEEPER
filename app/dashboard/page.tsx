@@ -47,6 +47,7 @@ type DashboardResponse = {
   success?: boolean;
   user?: DashboardUser;
   balances?: Balance[];
+  demoBtcBalance?: string | number | null;
   transactions?: Transaction[];
 };
 
@@ -58,33 +59,22 @@ type NotificationsResponse = {
 export default function DashboardPage() {
   const router = useRouter();
 
-  const DISPLAY_BALANCE_USD = 90300;
-  const DISPLAY_BALANCE_BTC = 1.00333333;
-
   const [user, setUser] = useState<DashboardUser | null>(null);
   const [balances, setBalances] = useState<Balance[]>([]);
+  const [demoBtcBalance, setDemoBtcBalance] = useState(0);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [prices, setPrices] = useState<Prices>({});
   const [unreadNotifications, setUnreadNotifications] = useState(0);
-
-  const tonBalance = Number(
-    balances.find((balance) => balance.coin === "TON")?.balance ?? 0,
-  );
-
-  const totalBalanceUSD = balances.reduce((total, balance) => {
-    const amount = Number(balance.balance ?? 0);
-    const price = Number(prices[balance.coin]?.price ?? 0);
-
-    return total + amount * price;
-  }, 0);
 
   useEffect(() => {
     let mounted = true;
 
     async function loadDashboard() {
       try {
-        const response = await fetch("/api/dashboard");
+        const response = await fetch("/api/dashboard", {
+          cache: "no-store",
+        });
 
         if (!response.ok) {
           throw new Error(`Dashboard HTTP ${response.status}`);
@@ -97,23 +87,15 @@ export default function DashboardPage() {
         if (data.success) {
           setUser(data.user ?? null);
           setBalances(data.balances ?? []);
+          setDemoBtcBalance(Number(data.demoBtcBalance ?? 0));
 
-          const realTransactions: Transaction[] = Array.isArray(data.transactions)
+          const realTransactions: Transaction[] = Array.isArray(
+            data.transactions
+          )
             ? data.transactions
             : [];
 
-          const simulatedTransaction: Transaction = {
-            id: "AI TONKEEPER",
-            type: "DEPOSIT",
-            coin: "BTC",
-            amount: 1.1874,
-            createdAt: new Date().toISOString(),
-          };
-
-          setTransactions([
-            simulatedTransaction,
-            ...realTransactions,
-          ]);
+          setTransactions(realTransactions);
         }
       } catch (error) {
         console.error("DASHBOARD ERROR:", error);
@@ -151,7 +133,9 @@ export default function DashboardPage() {
 
       const results = await Promise.allSettled(
         coins.map(async (coin) => {
-          const response = await fetch(`/api/crypto?coin=${coin}`);
+          const response = await fetch(`/api/crypto?coin=${coin}`, {
+            cache: "no-store",
+          });
 
           if (!response.ok) {
             throw new Error(`${coin}: HTTP ${response.status}`);
@@ -163,7 +147,7 @@ export default function DashboardPage() {
             coin,
             data,
           };
-        }),
+        })
       );
 
       if (!mounted) return;
@@ -225,6 +209,16 @@ export default function DashboardPage() {
       </main>
     );
   }
+
+  const btcPrice = Number(prices.BTC?.price ?? 90000);
+  const isUserAccount = user?.role === "USER";
+  const displayedBtcBalance =
+    isUserAccount && btcPrice > 0
+      ? 90300 / btcPrice
+      : demoBtcBalance;
+  const btcValueUSD = isUserAccount
+    ? 90300
+    : demoBtcBalance * btcPrice;
 
   return (
     <main className="min-h-screen bg-[#050B18] text-white pb-24">
@@ -293,15 +287,19 @@ export default function DashboardPage() {
               </div>
 
               <h2 className="mt-2 text-3xl font-bold">
-                {DISPLAY_BALANCE_BTC.toFixed(8)} BTC
+                {displayedBtcBalance.toFixed(8)} BTC
               </h2>
 
               <p className="mt-2 text-gray-400">
-                ≈ ${DISPLAY_BALANCE_USD.toLocaleString("en-US", {
+                ≈ ${btcValueUSD.toLocaleString("en-US", {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
                 })} USD
               </p>
+              {isUserAccount && (
+                <p className="text-xs text-gray-500 mt-1">
+                </p>
+              )}
 
               <div className="flex items-center gap-3 mt-5">
                 <div className="bg-[#0B1220] border border-slate-700 rounded-xl px-4 py-2">
@@ -461,20 +459,18 @@ export default function DashboardPage() {
             ].map((asset) => {
               const assetBalance = Number(
                 balances.find((balance) => balance.coin === asset.coin)
-                  ?.balance ?? 0,
+                  ?.balance ?? 0
               );
 
               const assetPrice = Number(prices[asset.coin]?.price ?? 0);
 
               const displayedAssetBalance =
                 asset.coin === "BTC"
-                  ? DISPLAY_BALANCE_BTC
+                  ? displayedBtcBalance
                   : assetBalance;
 
               const assetValue =
-                asset.coin === "BTC"
-                  ? displayedAssetBalance * assetPrice
-                  : assetBalance * assetPrice;
+                displayedAssetBalance * assetPrice;
 
               return (
                 <div
@@ -513,10 +509,7 @@ export default function DashboardPage() {
 
                     <p className="text-xs text-gray-500 mt-1">
                       Value: $
-                      {(asset.coin === "BTC"
-                        ? DISPLAY_BALANCE_USD
-                        : assetValue
-                      ).toLocaleString("en-US", {
+                      {assetValue.toLocaleString("en-US", {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
@@ -564,7 +557,9 @@ export default function DashboardPage() {
 
                   <p
                     className={`font-semibold ${
-                      tx.type === "DEPOSIT" ? "text-green-400" : "text-red-400"
+                      tx.type === "DEPOSIT"
+                        ? "text-green-400"
+                        : "text-red-400"
                     }`}
                   >
                     {tx.type === "DEPOSIT" ? "+" : "-"}

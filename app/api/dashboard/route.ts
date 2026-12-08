@@ -1,34 +1,40 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+﻿import { NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/auth";
 import { prisma } from "@/lib/prisma";
 
-export async function GET(request: NextRequest) {
-  try {
-    const userId = request.cookies.get("ai-tonkeeper-user")?.value;
+const INITIAL_DEMO_BTC = "1.00333333";
 
-    if (!userId) {
+export async function GET() {
+  try {
+    // 1. Vérifier la session
+    const session = await getServerSession(authOptions);
+
+    if (!session?.user?.id) {
       return NextResponse.json(
         {
           success: false,
-          message: "Utilisateur non connecté.",
+          message: "Not authenticated.",
         },
-        { status: 401 },
+        {
+          status: 401,
+          headers: { "Cache-Control": "no-store" },
+        }
       );
     }
 
+    // 2. Récupérer l'utilisateur
     const user = await prisma.user.findUnique({
       where: {
-        id: userId,
+        id: session.user.id,
       },
-
       include: {
         wallet: true,
-
         balances: {
           orderBy: {
             coin: "asc",
           },
         },
-
         transactions: {
           orderBy: {
             createdAt: "desc",
@@ -42,37 +48,66 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
-          message: "Utilisateur introuvable.",
+          message: "User not found.",
         },
-        { status: 404 },
+        {
+          status: 404,
+          headers: { "Cache-Control": "no-store" },
+        }
       );
     }
 
-    return NextResponse.json({
-      success: true,
-
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        walletId: user.wallet?.walletId ?? null,
-        active: user.wallet?.active ?? false,
+    // 3. Créer le solde BTC DEMO de chaque utilisateur
+    // Ne jamais écraser un solde déjà existant.
+    const demoBalance = await prisma.demoBtcBalance.upsert({
+      where: {
+        userId: user.id,
       },
-
-      balances: user.balances,
-
-      transactions: user.transactions,
+      create: {
+        userId: user.id,
+        balance: INITIAL_DEMO_BTC,
+      },
+      update: {},
     });
+
+    // 4. Retourner les données du dashboard
+    return NextResponse.json(
+      {
+        success: true,
+
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+        },
+
+        balances: user.balances,
+
+        demoBtcBalance: demoBalance.balance.toString(),
+
+        demoBalanceType: "DEMO_ONLY",
+
+        transactions: user.transactions,
+      },
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
   } catch (error) {
-    console.error("Dashboard API error:", error);
+    console.error("DASHBOARD API ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-        message: "Erreur serveur.",
+        message: "Unable to load dashboard.",
       },
-      { status: 500 },
+      {
+        status: 500,
+        headers: { "Cache-Control": "no-store" },
+      }
     );
   }
 }

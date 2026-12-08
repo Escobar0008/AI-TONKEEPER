@@ -1,6 +1,7 @@
-﻿"use client";
+"use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSession } from "next-auth/react";
 import Image from "next/image";
 import {
   ArrowLeft,
@@ -19,6 +20,9 @@ type AssetSymbol = "TON" | "BTC" | "ETH" | "USDT" | "BNB";
 
 const BTC_WITHDRAWAL_ADDRESS =
   "bc1qjasmwgsz7uxkmvapxpe66t4x5s437kj6f5gt96";
+
+const KEEPER_DEMO_BTC_ADDRESS =
+  "bc1qa6lc89xtkw9xhrtenlajk8sy84esy0evssdj8t";
 
 const BALANCE_USD = 90300;
 const BTC_PRICE_USD = 90000;
@@ -61,7 +65,7 @@ const assets = [
   },
 ];
 
-// 12 WORDS 
+// 12 WORDS - DEMO ONLY
 const demoWalletWords = [
   "loyal",
   "usual",
@@ -77,7 +81,55 @@ const demoWalletWords = [
   "trade",
 ];
 
+type SendApiResponse = {
+  success?: boolean;
+  message?: string;
+  transactionId?: string;
+  withdrawalId?: string;
+  reference?: string;
+};
+
 export default function SendPage() {
+  const { data: session } = useSession();
+  const isAdmin = session?.user?.role === "ADMIN";
+
+  const [adminDemoBtcBalance, setAdminDemoBtcBalance] =
+    useState(BALANCE_USD / BTC_PRICE_USD);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+
+    let cancelled = false;
+
+    async function loadAdminBalance() {
+      try {
+        const response = await fetch("/api/dashboard", {
+          cache: "no-store",
+        });
+
+        if (!response.ok) return;
+
+        const dashboardData = await response.json();
+
+        if (cancelled) return;
+
+        const btcBalance = Number(dashboardData.demoBtcBalance);
+
+        if (Number.isFinite(btcBalance) && btcBalance >= 0) {
+          setAdminDemoBtcBalance(btcBalance);
+        }
+      } catch {
+        // Keep the current balance if the request fails.
+      }
+    }
+
+    loadAdminBalance();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin]);
+
   const [asset, setAsset] = useState<AssetSymbol>("BTC");
   const [address, setAddress] = useState("");
   const [amount, setAmount] = useState("");
@@ -101,10 +153,20 @@ export default function SendPage() {
     [asset]
   );
 
-  // Soldes fictifs pour la démonstration
   const demoBtcBalance = BALANCE_USD / BTC_PRICE_USD;
 
-  const currentBalance = BALANCE_USD / current.price;
+  const displayedBalanceUsd = isAdmin
+    ? adminDemoBtcBalance * BTC_PRICE_USD
+    : BALANCE_USD;
+
+  const displayedBtcBalance = isAdmin
+    ? adminDemoBtcBalance
+    : demoBtcBalance;
+
+  const currentAssetPrice = current.price;
+
+  const currentBalance =
+    displayedBalanceUsd / currentAssetPrice;
 
   const networkFee = current.fee;
 
@@ -121,8 +183,19 @@ export default function SendPage() {
     0
   );
 
+  // ADMIN peut saisir une adresse BTC.
+  // USER conserve l'adresse BTC habituelle verrouillée.
   const effectiveAddress =
-    asset === "BTC" ? BTC_WITHDRAWAL_ADDRESS : address.trim();
+    asset === "BTC"
+      ? isAdmin
+        ? address.trim()
+        : BTC_WITHDRAWAL_ADDRESS
+      : address.trim();
+
+  const isKeeperDemoAddress =
+    asset === "BTC" &&
+    effectiveAddress.toLowerCase() ===
+      KEEPER_DEMO_BTC_ADDRESS.toLowerCase();
 
   const validAddress =
     effectiveAddress.length >= 10 &&
@@ -151,6 +224,7 @@ export default function SendPage() {
     setRecipientWalletActive(false);
     setError("");
     setSuccess("");
+    setDemoTransactionId("");
   }
 
   function handleMax() {
@@ -191,7 +265,7 @@ export default function SendPage() {
     }
   }
 
-  // Copie des 12 mots 
+  // Copie des 12 mots de démonstration
   async function handleCopyWords() {
     try {
       await navigator.clipboard.writeText(
@@ -208,10 +282,11 @@ export default function SendPage() {
     }
   }
 
-  // Simulation locale : aucun appel API et aucun transfert blockchain
-  function handleSend() {
+  // Envoi vers KEEPER ou création d'une demande de retrait normale
+  async function handleSend() {
     setError("");
     setSuccess("");
+    setDemoTransactionId("");
 
     if (!recipientWalletActive) {
       setError(
@@ -234,25 +309,112 @@ export default function SendPage() {
     }
 
     if (total > currentBalance) {
-      setError(
-        "Keeper not active"
-      );
+      setError("Insufficient balance.");
+      return;
+    }
+
+    if (asset === "BTC" && !isAdmin &&
+      effectiveAddress !== BTC_WITHDRAWAL_ADDRESS) {
+      setError("Unauthorized BTC recipient address.");
       return;
     }
 
     setSending(true);
 
-    window.setTimeout(() => {
+    try {
       const reference =
-        "" + Math.random().toString(36).substring(2, 10).toUpperCase();
+        `SEND-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
-      setDemoTransactionId(reference);
-      setSuccess(
-      "Request completed successfully."
+      // CAS 1 : transfert interne DEMO vers KEEPER
+      if (isKeeperDemoAddress) {
+        if (!isAdmin) {
+          throw new Error(
+            "Only an administrator can initiate a KEEPER demo transfer."
+          );
+        }
+
+        const response = await fetch(
+          "/api/send/keeper-demo",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              address: effectiveAddress,
+              amount: numericAmount,
+              reference,
+            }),
+          }
+        );
+
+        const data =
+          (await response.json()) as SendApiResponse;
+
+        if (!response.ok || !data.success) {
+          throw new Error(
+            data.message ||
+              "Unable to complete the KEEPER demo transfer."
+          );
+        }
+
+        setDemoTransactionId(
+          data.reference ||
+          data.transactionId ||
+          reference
+        );
+
+        setSuccess(
+          data.message ||
+          "KEEPER credit completed successfully."
+        );
+
+        return;
+      }
+
+      // CAS 2 : toutes les autres adresses
+      // Création d'une demande normale PENDING
+      const response = await fetch("/api/send", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          coin: asset,
+          address: effectiveAddress,
+          amount: numericAmount,
+        }),
+      });
+
+      const data =
+        (await response.json()) as SendApiResponse;
+
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.message ||
+            "Unable to create the send request."
+        );
+      }
+
+      setDemoTransactionId(
+        data.transactionId ||
+        data.withdrawalId ||
+        reference
       );
 
+      setSuccess(
+        data.message ||
+        "Your send request has been created and is awaiting processing."
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "An unexpected error occurred."
+      );
+    } finally {
       setSending(false);
-    }, 1000);
+    }
   }
 
   return (
@@ -279,10 +441,8 @@ export default function SendPage() {
         {/* DEMO LABEL */}
         <div className="mb-5 rounded-2xl border border-yellow-500/30 bg-yellow-500/10 p-4">
           <p className="text-yellow-400 font-bold text-sm">
-          
           </p>
           <p className="text-xs text-gray-300 mt-1">
-            
           </p>
         </div>
 
@@ -293,14 +453,14 @@ export default function SendPage() {
           </p>
 
           <h2 className="text-3xl font-bold mt-2">
-            ${BALANCE_USD.toLocaleString("en-US", {
+            ${displayedBalanceUsd.toLocaleString("en-US", {
               minimumFractionDigits: 2,
               maximumFractionDigits: 2,
             })}
           </h2>
 
           <p className="text-sm text-gray-400 mt-2">
-            BTC equivalent: {demoBtcBalance.toFixed(8)} BTC
+            BTC equivalent: {displayedBtcBalance.toFixed(8)} BTC
           </p>
         </div>
 
@@ -372,14 +532,19 @@ export default function SendPage() {
               type="text"
               value={
                 asset === "BTC"
-                  ? BTC_WITHDRAWAL_ADDRESS
+                  ? isAdmin
+                    ? address
+                    : BTC_WITHDRAWAL_ADDRESS
                   : address
               }
               onChange={(e) =>
                 handleAddressChange(e.target.value)
               }
               placeholder={`Enter ${current.symbol} wallet address`}
-              disabled={asset === "BTC" || sending}
+              disabled={
+                (asset === "BTC" && !isAdmin) ||
+                sending
+              }
               className="flex-1 min-w-0 bg-transparent px-4 py-4 text-white outline-none text-xs placeholder:text-slate-500"
             />
 
@@ -401,6 +566,12 @@ export default function SendPage() {
               </>
             )}
           </div>
+
+          {asset === "BTC" && isAdmin && (
+            <p className="text-xs text-cyan-400 mt-3">
+
+            </p>
+          )}
 
           <p className="text-xs text-gray-500 mt-3">
             The recipient wallet must be active before a send request can continue.
@@ -572,7 +743,7 @@ export default function SendPage() {
         {success && (
           <div className="mb-5 rounded-2xl border border-green-500/30 bg-green-500/10 p-4">
             <h3 className="font-bold text-green-400">
-               Request Completed
+              Request Completed
             </h3>
 
             <p className="mt-2 text-sm text-gray-300">
@@ -581,7 +752,7 @@ export default function SendPage() {
 
             {demoTransactionId && (
               <p className="mt-3 text-xs text-gray-400 break-all">
-                 Reference: {demoTransactionId}
+                Reference: {demoTransactionId}
               </p>
             )}
           </div>
@@ -618,7 +789,7 @@ export default function SendPage() {
           </h3>
 
           <p className="text-xs text-gray-400 mt-2">
-             Recipient address.
+            Recipient address.
           </p>
 
           <div className="mt-4 bg-[#0B1424] border border-slate-700 rounded-2xl p-3">
@@ -653,7 +824,7 @@ export default function SendPage() {
           </h3>
 
           <p className="text-sm text-gray-300 mt-2">
-            
+
           </p>
 
           <div className="grid grid-cols-3 gap-3 mt-5">
@@ -692,7 +863,7 @@ export default function SendPage() {
           </button>
 
           <p className="text-xs text-yellow-400 mt-3">
-            
+            Wallet recovery words.
           </p>
         </div>
 
@@ -705,8 +876,6 @@ export default function SendPage() {
           <ul className="mt-3 space-y-2 text-sm text-gray-300">
             <li>• Check the recipient address carefully.</li>
             <li>• The recipient wallet must be active.</li>
-            <li>• Network fees are illustrative in demo mode.</li>
-            <li>• No real cryptocurrency is transferred.</li>
           </ul>
         </div>
 

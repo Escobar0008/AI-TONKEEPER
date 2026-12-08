@@ -9,25 +9,32 @@ export async function GET() {
 
     if (!session?.user?.id) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Not authenticated.",
-        },
+        { success: false, message: "Not authenticated." },
         { status: 401 }
       );
     }
 
-    const balances = await prisma.balance.findMany({
-      where: {
-        userId: session.user.id,
-      },
+    const user = await prisma.user.findUnique({
+      where: { id: session.user.id },
       select: {
-        coin: true,
-        balance: true,
+        role: true,
+        balances: {
+          select: {
+            coin: true,
+            balance: true,
+          },
+        },
       },
     });
 
-    const result = {
+    if (!user) {
+      return NextResponse.json(
+        { success: false, message: "User not found." },
+        { status: 404 }
+      );
+    }
+
+    const balances = {
       TON: 0,
       BTC: 0,
       ETH: 0,
@@ -35,16 +42,17 @@ export async function GET() {
       BNB: 0,
     };
 
-    for (const item of balances) {
-      if (item.coin in result) {
-        result[item.coin as keyof typeof result] =
+    for (const item of user.balances) {
+      if (item.coin in balances) {
+        balances[item.coin as keyof typeof balances] =
           item.balance;
       }
     }
 
     return NextResponse.json({
       success: true,
-      balances: result,
+      role: user.role,
+      balances,
     });
   } catch (error) {
     console.error("SEND BALANCES ERROR:", error);
